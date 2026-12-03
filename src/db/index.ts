@@ -62,6 +62,20 @@ CREATE TABLE IF NOT EXISTS search_status (
   paused_at  TEXT NOT NULL,
   reason     TEXT
 );
+
+-- Dynamic saved searches added via 'famabot watchlist add' — same Search shape
+-- as a searches.yaml entry (criteria is the Criteria object as JSON), merged
+-- into every poll/watch pass alongside the yaml-defined searches. Removing an
+-- item does not delete its already-collected listings (search_key rows stay).
+CREATE TABLE IF NOT EXISTS watchlist (
+  search_key    TEXT PRIMARY KEY,
+  query         TEXT NOT NULL,
+  category      TEXT NOT NULL,
+  fetch_details INTEGER NOT NULL DEFAULT 1,
+  persona       TEXT,
+  criteria_json TEXT NOT NULL,
+  created_at    TEXT NOT NULL
+);
 `;
 
 export type DB = Database.Database;

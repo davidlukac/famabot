@@ -8,6 +8,7 @@ import {
   queryListings,
   setPhase,
 } from "../db/listings.js";
+import { mergeSearches, watchlistSearches } from "../db/watchlist.js";
 import { assertTransition, isPhase } from "../pipeline/phases.js";
 import { renderListTable } from "../notify/cli.js";
 import { EVAL_MODEL } from "../evaluate/evaluator.js";
@@ -159,7 +160,10 @@ export function registerPipelineCommands(program: Command): void {
     .action(async (opts: { phase: string; search?: string }) => {
       const cfg = loadConfig();
       const db = openDb(cfg.dbPath);
-      const searches = loadSearches(cfg.searchesPath);
+      const searches = mergeSearches(
+        loadSearches(cfg.searchesPath),
+        watchlistSearches(db),
+      );
       if (!isPhase(opts.phase)) {
         console.error(`Unknown phase: ${opts.phase}`);
         process.exit(1);

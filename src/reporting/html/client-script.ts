@@ -15,8 +15,42 @@ export function clientScript(defaultSortIdx: number): string {
 var t=document.getElementById('t');
 var q=document.getElementById('q');
 var sortIdx=${defaultSortIdx},sortDir=-1,presetDays=0;
+var LSKEY='famabot.filters.'+location.pathname;
 
 function chosen(cls){return [].filter.call(document.querySelectorAll('.'+cls+':checked'),function(x){return true}).map(function(x){return x.value});}
+
+/* ---- filter persistence (localStorage, keyed per page path) ---- */
+function saveFilters(){
+  var f={q:q.value,phase:chosen('fPhase'),search:chosen('fSearch'),
+    gone:document.getElementById('fGone').checked,score:document.getElementById('fScore').value,
+    dField:document.getElementById('dField').value,dFrom:document.getElementById('dFrom').value,
+    dTo:document.getElementById('dTo').value,presetDays:presetDays,sortIdx:sortIdx,sortDir:sortDir};
+  try{localStorage.setItem(LSKEY,JSON.stringify(f));}catch(e){}
+}
+function restoreFilters(){
+  var f;
+  try{f=JSON.parse(localStorage.getItem(LSKEY)||'null');}catch(e){}
+  if(!f) return false;
+  if(typeof f.q==='string') q.value=f.q;
+  function setChecked(cls,vals){
+    if(!vals) return;
+    [].forEach.call(document.querySelectorAll('.'+cls),function(cb){cb.checked=vals.indexOf(cb.value)>=0;});
+  }
+  setChecked('fPhase',f.phase);
+  setChecked('fSearch',f.search);
+  if(f.gone!=null) document.getElementById('fGone').checked=!!f.gone;
+  if(f.score!=null) document.getElementById('fScore').value=f.score;
+  if(f.dField) document.getElementById('dField').value=f.dField;
+  if(f.dFrom!=null) document.getElementById('dFrom').value=f.dFrom;
+  if(f.dTo!=null) document.getElementById('dTo').value=f.dTo;
+  presetDays=f.presetDays||0;
+  [].forEach.call(document.querySelectorAll('#dPresets button'),function(x){
+    x.classList.toggle('on',parseInt(x.dataset.days,10)===presetDays);
+  });
+  if(f.sortIdx!=null&&f.sortIdx<t.tHead.rows[0].cells.length) sortIdx=f.sortIdx;
+  if(f.sortDir===1||f.sortDir===-1) sortDir=f.sortDir;
+  return true;
+}
 
 function dateFieldMs(tr){
   var f=document.getElementById('dField').value;
@@ -70,6 +104,7 @@ function sort(){
   for(var i=0;i<rows.length;i++)t.tBodies[0].appendChild(rows[i]);
   for(var c=0;c<t.tHead.rows[0].cells.length;c++)
     t.tHead.rows[0].cells[c].querySelector('.ar').textContent = c===sortIdx?(sortDir<0?'▼':'▲'):'';
+  saveFilters();
 }
 
 for(var c=0;c<t.tHead.rows[0].cells.length;c++)(function(idx){
@@ -298,6 +333,9 @@ function syncSearchBoxes(){
   if(grp.querySelector('.muted') && Object.keys(seen).length) grp.querySelector('.muted').remove();
 }
 
-sort();
+// Saved filters re-run apply() (which enforces row visibility incl. the
+// "show gone" default-unchecked rule); a fresh visit keeps today's behavior
+// of showing everything until the user first touches a filter.
+if(restoreFilters()) apply(); else sort();
 `;
 }

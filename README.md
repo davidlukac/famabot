@@ -179,6 +179,8 @@ then on. Re-run `login` if it expires or Facebook throws a checkpoint at it.
 | `famabot note <fbId> "text"` | Append a timestamped note (no phase change). |
 | `famabot reject / hold / accept / acquisition-failed / acquisition-rejected / acquired-continue / acquired-stop` | The acquisition workflow — see [above](#the-acquisition-workflow). |
 | `famabot search pause/resume/status [key]` | Pause/resume polling a saved search independent of `searches.yaml`. |
+| `famabot watchlist add -q "Toyota Tacoma" [--copy <key>] [flags]` | Add a saved search from the CLI — stored in the DB, merged into every poll like a yaml entry. `--copy <key>` clones an existing search's filters/persona; other flags override individual criteria. |
+| `famabot watchlist list / remove <key>` | Show / delete watchlist items. Removing keeps the listings already collected under that key. |
 | `famabot reevaluate [-p new] [-s <search>]` | Re-run the evaluator on stored listings. |
 | `famabot recheck [-n 20]` | Re-open tracked listings to catch closed / edited ones (also runs inside every poll). |
 | `famabot open <fbId>` | Open the listing URL in your browser. |
@@ -296,10 +298,16 @@ Multiple searches run every poll, one after another with a paced gap between the
 concurrently) — so adding a second or third search doesn't multiply how aggressively your
 account hits Facebook, it just covers more ground per poll.
 
+Searches can also live outside the yaml: `famabot watchlist add` stores a search in the DB
+and it merges into every `poll`/`watch` pass identically (yaml wins if a key exists in both).
+Handy for a quick "same hunt, different item" — `watchlist add -q "GMC Sierra" --copy silverado-1500`
+clones that search's geography, price window, and persona. Filter its output by the same
+`key` everywhere (`list -s`, `browse --search`, the `serve` Search checkboxes).
+
 ## The evaluator
 
-Five interchangeable backends, chosen with `FAMABOT_EVALUATOR` — a subscription-CLI and an
-API-key option for both Claude and Codex, plus z.ai/GLM:
+Six interchangeable backends, chosen with `FAMABOT_EVALUATOR` — a subscription-CLI and an
+API-key option for both Claude and Codex, plus Devin CLI and z.ai/GLM:
 
 | `FAMABOT_EVALUATOR` | Auth | Default model | Notes |
 |---|---|---|---|
@@ -307,9 +315,10 @@ API-key option for both Claude and Codex, plus z.ai/GLM:
 | `claude-api` | `FAMABOT_CLAUDE_API_KEY` | `claude-haiku-4-5-20251001` | Anthropic Messages API directly |
 | `codex-cli` | your ChatGPT subscription, no key | `gpt-5.5` | shells out to the local `codex` CLI |
 | `codex-api` | `FAMABOT_CODEX_API_KEY` | `gpt-5-mini` | OpenAI Chat Completions API directly |
+| `devin-cli` | your Devin account, no key | `swe-2-medium` | shells out to the local `devin` CLI |
 | `zai` | `FAMABOT_ZAI_API_KEY` | `glm-5.3-flash` | z.ai's OpenAI-compatible API |
 
-All five live behind the `EvalProvider` interface in `src/evaluate/provider.ts` — adding
+All six live behind the `EvalProvider` interface in `src/evaluate/provider/` — adding
 another one is a small, self-contained change. Defaults deliberately favor small/fast models
 (Haiku, not Sonnet; a mini tier, not a flagship) since scoring one listing against a rubric
 doesn't need a frontier model — override any of them (`.env.example` has the full list of
