@@ -20,6 +20,7 @@ import {
   ZAI_REASONING_EFFORTS,
 } from "./zai.js";
 import { CodexCliProvider, CODEX_CLI_DEFAULT_MODEL } from "./codex-cli.js";
+import { DevinCliProvider, DEVIN_CLI_DEFAULT_MODEL } from "./devin-cli.js";
 import {
   CodexApiProvider,
   CODEX_API_DEFAULT_BASE_URL,
@@ -83,6 +84,10 @@ export function createEvalProvider(env: NodeJS.ProcessEnv = process.env): EvalPr
       return new CodexCliProvider(
         env.FAMABOT_CODEX_CLI_MODEL?.trim() || CODEX_CLI_DEFAULT_MODEL,
       );
+    case "devin-cli":
+      return new DevinCliProvider(
+        env.FAMABOT_DEVIN_CLI_MODEL?.trim() || DEVIN_CLI_DEFAULT_MODEL,
+      );
     case "codex-api":
       return new CodexApiProvider(
         env.FAMABOT_CODEX_API_MODEL?.trim() || CODEX_API_DEFAULT_MODEL,
@@ -142,7 +147,7 @@ export function createEvalProvider(env: NodeJS.ProcessEnv = process.env): EvalPr
     default:
       throw new EvalProviderError(
         `Unknown FAMABOT_EVALUATOR: "${kind}" (expected one of ` +
-          `"claude-cli", "claude-api", "codex-cli", "codex-api", "zai").`,
+          `"claude-cli", "claude-api", "codex-cli", "codex-api", "devin-cli", "zai").`,
       );
   }
 }

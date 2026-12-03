@@ -135,6 +135,10 @@ export async function runPoll(
     `poll start — ${enabled.length} search(es): ${enabled.map((s) => s.key).join(", ")}`,
   );
 
+  // Reconcile first: recheck tracked candidates/accepteds for availability +
+  // price changes before spending the pass on new scraping.
+  await recheckTracked(db, page, byKey, dispatchEval, result);
+
   for (let s = 0; s < enabled.length; s++) {
     const search = enabled[s]!;
     if (s > 0) {
@@ -179,11 +183,14 @@ export async function runPoll(
           `[${search.key}] waiting ${secs(PACE.detailGapMin, PACE.detailGapSpan)} then opening item ${raw.fbId}`,
         );
         await pause(PACE.detailGapMin, PACE.detailGapSpan);
+        const detailStart = Date.now();
         const detail = await scrapeDetail(page, raw.fbId);
+        const detailMs = Date.now() - detailStart;
         raw.description = detail.text;
         linksByFb.set(raw.fbId, detail.links);
         log.debug(
-          `[${search.key}] detail ${raw.fbId}: ${detail.text ? detail.text.length + " chars" : "none"}` +
+          `[${search.key}] detail ${raw.fbId}: ${detailMs}ms, ` +
+            `${detail.text ? detail.text.length + " chars" : "none"}` +
             `${detail.links.length ? `, ${detail.links.length} link(s)` : ""}` +
             `${detail.unavailable ? ", UNAVAILABLE" : ""}`,
         );
@@ -222,8 +229,6 @@ export async function runPoll(
     }
     log.info(`[${search.key}] ${fresh} new, ${listings.length - fresh} already known`);
   }
-
-  await recheckTracked(db, page, byKey, dispatchEval, result);
 
   // Drain everything dispatched during scraping/recheck before the safety-net
   // sweep below, so `needingReeval` / the `new`-phase query (which key off

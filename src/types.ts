@@ -36,6 +36,9 @@ export const CriteriaSchema = z.object({
   /** Vehicle model-year range — also drives the FB Marketplace year filter. */
   minYear: z.number().int().optional(),
   maxYear: z.number().int().optional(),
+  /** Send FB's `exact=true` search param (literal-phrase matching). Off by
+   *  default — looser matching usually returns more results. */
+  exactMatch: z.boolean().optional(),
   mustHaves: z.array(z.string()).default([]),
   niceToHaves: z.array(z.string()).default([]),
   dealBreakers: z.array(z.string()).default([]),

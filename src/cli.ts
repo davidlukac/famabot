@@ -8,6 +8,7 @@ import { registerPipelineCommands } from "./commands/pipeline.js";
 import { registerCandidateCommands } from "./commands/candidate.js";
 import { registerReportingCommands } from "./commands/reporting.js";
 import { registerNotifyCommands } from "./commands/notify.js";
+import { registerWatchlistCommands } from "./commands/watchlist.js";
 
 // Single source of truth for the version string — was a second hardcoded
 // copy here that had already drifted from package.json once.
@@ -37,6 +38,7 @@ registerPipelineCommands(program);
 registerCandidateCommands(program);
 registerReportingCommands(program);
 registerNotifyCommands(program);
+registerWatchlistCommands(program);
 
 program.parseAsync(process.argv).catch((err) => {
   console.error(err instanceof Error ? err.message : err);

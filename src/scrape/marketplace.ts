@@ -40,38 +40,63 @@ export function buildSearchUrl(search: Search): string {
   const c: Criteria = search.criteria;
   const category = search.category || "propertyrentals";
   const params = new URLSearchParams();
+  const searching = Boolean(search.query?.trim());
 
-  if (c.minPrice != null) params.set("minPrice", String(c.minPrice));
-  if (c.maxPrice != null) params.set("maxPrice", String(c.maxPrice));
-  if (category.startsWith("property")) {
-    if (c.minBedrooms != null) params.set("minBedrooms", String(c.minBedrooms));
-    if (c.maxBedrooms != null) params.set("maxBedrooms", String(c.maxBedrooms));
+  // FB's dedicated filters (price, bedrooms, year) and sortBy only behave on
+  // the /category/<cat> browse path. On /marketplace/search they *degrade*
+  // text matching — once true matches thin out, FB pads the feed with
+  // unrelated items that merely fit the constraints, and recency-sort drags
+  // "Just listed" random junk to the top of the scroll. Verified live
+  // (query="gaming PC", 25 cards): +price filters → 13/25 on-topic,
+  // +daysSinceListed+sortBy → 18/25, dropping sortBy (default relevance)
+  // → 21-22/25, exact=true → ≤18/25 (slightly narrower matching — opt in per
+  // search via criteria.exactMatch if literal-phrase results are wanted).
+  // So on /search we emit only the age window and let the evaluator enforce
+  // price/specs via the rubric's hard constraints instead.
+  if (!searching) {
+    // Newest-listed first makes sense for a category browse; for a text
+    // search FB's default relevance ranking is far more on-topic.
+    params.set("sortBy", "creation_time_descend");
+    if (c.minPrice != null) params.set("minPrice", String(c.minPrice));
+    if (c.maxPrice != null) params.set("maxPrice", String(c.maxPrice));
+    if (category.startsWith("property")) {
+      if (c.minBedrooms != null) params.set("minBedrooms", String(c.minBedrooms));
+      if (c.maxBedrooms != null) params.set("maxBedrooms", String(c.maxBedrooms));
+    }
+    if (category === "vehicles") {
+      // NB: param names taken from FB's vehicle filter UI, not exhaustively
+      // verified live — if a poll log shows these being dropped, re-check
+      // against a manually filtered vehicle search URL.
+      if (c.minYear != null) params.set("minYear", String(c.minYear));
+      if (c.maxYear != null) params.set("maxYear", String(c.maxYear));
+    }
   }
-  if (category === "vehicles") {
-    // NB: param names taken from FB's vehicle filter UI, not exhaustively
-    // verified live — if a poll log shows these being dropped, re-check
-    // against a manually filtered vehicle search URL.
-    if (c.minYear != null) params.set("minYear", String(c.minYear));
-    if (c.maxYear != null) params.set("maxYear", String(c.maxYear));
-  }
-  // Newest-listed first, and (if asked) only recently posted ones. FB's
-  // "Date listed" filter only has 1 / 7 / 30-day buckets, so snap to those.
-  params.set("sortBy", "creation_time_descend");
+  // (if asked) only recently posted ones. FB's "Date listed" filter only has
+  // 1 / 7 / 30-day buckets, so snap to those. Kept on /search too — it bounds
+  // the window with far less padding than price params cause.
   if (c.maxAgeDays != null) {
     const bucket = c.maxAgeDays <= 1 ? 1 : c.maxAgeDays <= 7 ? 7 : 30;
     params.set("daysSinceListed", String(bucket));
   }
-  params.set("exact", "false");
-  if (search.query) params.set("query", search.query);
-
+  // A free-text `query` is silently ignored on /marketplace/category/<cat>
+  // (FB just serves the generic category feed, filters loosely applied) —
+  // real text search only happens on /marketplace/search. Verified live:
+  // /category/vehicles?...&query=silverado returned 0/20 matching titles,
+  // /marketplace/search?query=... returned 15/15.
+  params.set("exact", c.exactMatch ? "true" : "false");
+  if (searching) params.set("query", search.query!.trim());
   let base: string;
   if (c.lat != null && c.lng != null) {
-    base = `https://www.facebook.com/marketplace/category/${category}`;
+    base = searching
+      ? "https://www.facebook.com/marketplace/search"
+      : `https://www.facebook.com/marketplace/category/${category}`;
     params.set("latitude", c.lat.toFixed(4));
     params.set("longitude", c.lng.toFixed(4));
     params.set("radius", String(Math.round(c.radiusKm ?? 40)));
   } else {
-    base = `https://www.facebook.com/marketplace/${citySlug(c.location)}/${category}`;
+    base = searching
+      ? `https://www.facebook.com/marketplace/${citySlug(c.location)}/search`
+      : `https://www.facebook.com/marketplace/${citySlug(c.location)}/${category}`;
     if (c.radiusKm != null) params.set("radiusKM", String(c.radiusKm));
   }
   return `${base}?${params.toString()}`;
@@ -97,6 +122,25 @@ export function looksRedirected(requested: string, landed: string): boolean {
 const jitter = (minMs: number, maxMs: number) =>
   new Promise((r) => setTimeout(r, minMs + Math.random() * (maxMs - minMs)));
 
+/**
+ * Order harvested listings to match the rendered results grid. The GraphQL
+ * payloads carry listing nodes from unrelated modules too (sponsored tiles,
+ * "similar items" carousels, feed padding) and harvest order has no relation
+ * to what the user sees — the DOM anchors in scroll order ARE the UI.
+ * Nodes absent from the DOM (hidden modules, or items FB virtualized out of
+ * the grid) keep their harvest order at the tail. Sort is stable, so the
+ * relative order inside each group is preserved.
+ */
+export function orderByFeedPosition(
+  listings: RawListing[],
+  domIds: string[],
+): RawListing[] {
+  const rank = new Map(domIds.map((id, i) => [id, i]));
+  return [...listings].sort(
+    (a, b) => (rank.get(a.fbId) ?? Infinity) - (rank.get(b.fbId) ?? Infinity),
+  );
+}
+
 // scrapeSearch/domFallback/scrapeDetail all drive a real Playwright `Page` —
 // goto/mouse/locator/$$eval against a live or headless browser. Meaningfully
 // unit testing them would mean reimplementing most of Playwright's Page
@@ -115,6 +159,7 @@ export async function scrapeSearch(
   cap = PACE.listingCap,
 ): Promise<RawListing[]> {
   const fromGraphql = new Map<string, RawListing>();
+  const domIds: string[] = [];
   let gqlResponses = 0;
 
   const onResponse = async (res: Response) => {
@@ -143,7 +188,16 @@ export async function scrapeSearch(
 
   page.on("response", onResponse);
   try {
+    const loadStart = Date.now();
     await page.goto(url, { waitUntil: "domcontentloaded" });
+    const loadMs = Date.now() - loadStart;
+    if (loadMs > 20_000) {
+      log.warn(
+        `results page took ${(loadMs / 1000).toFixed(1)}s to load — possible FB throttling`,
+      );
+    } else {
+      log.debug(`results page loaded in ${loadMs}ms`);
+    }
     await pause(PACE.settleMin, PACE.settleSpan);
     const landed = page.url();
     log.debug(`landed on ${landed} — ${fromGraphql.size} listing(s) so far`);
@@ -159,6 +213,30 @@ export async function scrapeSearch(
     // loop gives up early once a few rounds in a row surface nothing new
     // (mimics recognizing the same old listings and stopping).
     const maxRounds = pickScrollRounds(PACE.scrollRoundsMin, PACE.scrollRoundsMax);
+    // Snapshot grid ids as we scroll — FB virtualizes the list, so items
+    // scrolled past leave the DOM; accumulating per round reconstructs the
+    // true feed order (top → bottom) regardless of virtualization.
+    const domOrder: string[] = [];
+    const seenDom = new Set<string>();
+    const snapshotDom = async (): Promise<void> => {
+      const ids = await page
+        .$$eval('a[href*="/marketplace/item/"]', (els) =>
+          els
+            .map(
+              (el) =>
+                (el as HTMLAnchorElement).href.match(/\/marketplace\/item\/(\d+)/)?.[1],
+            )
+            .filter((x): x is string => Boolean(x)),
+        )
+        .catch(() => [] as string[]);
+      for (const id of ids) {
+        if (!seenDom.has(id)) {
+          seenDom.add(id);
+          domOrder.push(id);
+        }
+      }
+    };
+    await snapshotDom();
     let staleStreak = 0;
     let prevSize = fromGraphql.size;
     for (
@@ -175,6 +253,7 @@ export async function scrapeSearch(
     ) {
       await pause(PACE.scrollPauseMin, PACE.scrollPauseSpan);
       await page.mouse.wheel(0, 3000 + Math.random() * 2000);
+      await snapshotDom();
       const size = fromGraphql.size;
       staleStreak = nextStaleStreak(i, size, prevSize, staleStreak);
       prevSize = size;
@@ -184,6 +263,8 @@ export async function scrapeSearch(
       );
     }
     await pause(PACE.settleMin, PACE.settleSpan);
+    await snapshotDom();
+    for (const id of domOrder) domIds.push(id);
   } finally {
     page.off("response", onResponse);
   }
@@ -199,13 +280,29 @@ export async function scrapeSearch(
     log.debug(`DOM fallback found ${listings.length} listing(s)`);
   }
 
-  // FB's own ordering is unreliable — keep the genuinely newest `cap` by post date.
-  listings.sort((a, b) => {
-    const at = a.postedAt ? Date.parse(a.postedAt) : 0;
-    const bt = b.postedAt ? Date.parse(b.postedAt) : 0;
-    return bt - at;
-  });
-  return listings.slice(0, cap);
+  // Re-order the harvest to match the rendered grid — FB's relevance order
+  // is what the user sees in the UI; sorting by post date (as we used to)
+  // pushed the freshest feed-padding junk to the front of the eval queue.
+  // (Verified live: the postedAt-sorted poll evaluated washers/cables/pants
+  // first while the UI's page 1 was ~90% on-topic.)
+  listings = orderByFeedPosition(listings, domIds);
+  const capped = listings.slice(0, cap);
+  const domSet = new Set(domIds);
+  const onGrid = capped.filter((l) => domSet.has(l.fbId)).length;
+  log.info(
+    `${capped.length} listing(s) to process — ${onGrid} in rendered-grid order, ` +
+      `${capped.length - onGrid} harvested-only (tail):`,
+  );
+  capped
+    .slice(0, 20)
+    .forEach((l, i) =>
+      log.info(
+        `  #${i + 1} ${l.fbId} — ${l.currency ?? ""}${l.price ?? "?"} — ` +
+          `${(l.title ?? "(no title)").slice(0, 70)}${domSet.has(l.fbId) ? "" : " [tail]"}`,
+      ),
+    );
+  if (capped.length > 20) log.info(`  …and ${capped.length - 20} more`);
+  return capped;
 }
 
 /** Last-resort DOM scrape when no GraphQL listing data was seen. */
@@ -253,8 +350,18 @@ export interface DetailResult {
 /** Open a listing's detail page: description text, availability, embedded links. */
 export async function scrapeDetail(page: Page, fbId: string): Promise<DetailResult> {
   const url = `https://www.facebook.com/marketplace/item/${fbId}/`;
+  const startedAt = Date.now();
   try {
+    const loadStart = Date.now();
     await page.goto(url, { waitUntil: "domcontentloaded" });
+    const loadMs = Date.now() - loadStart;
+    if (loadMs > 20_000) {
+      log.warn(
+        `detail ${fbId}: page took ${(loadMs / 1000).toFixed(1)}s to load — possible FB throttling`,
+      );
+    } else {
+      log.debug(`detail ${fbId}: page loaded in ${loadMs}ms`);
+    }
     await jitter(1500, 3000);
     const landed = page.url().replace(/\/+$/, "");
     if (landed === "https://www.facebook.com/marketplace") {
@@ -293,12 +400,14 @@ export async function scrapeDetail(page: Page, fbId: string): Promise<DetailResu
     }
 
     const links = extractExternalLinks(desc);
+    log.debug(`detail ${fbId}: ${Date.now() - startedAt}ms total`);
     return {
       text: desc ? desc.slice(0, 6000) : null,
       unavailable: GONE_RE.test(fullText),
       links,
     };
   } catch {
+    log.debug(`detail ${fbId}: failed after ${Date.now() - startedAt}ms`);
     return { text: null, unavailable: false, links: [] };
   }
 }

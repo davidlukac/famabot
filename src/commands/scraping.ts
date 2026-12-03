@@ -4,6 +4,7 @@ import { PACE, pause } from "../pace.js";
 import { openDb } from "../db/index.js";
 import { setAvailability, trackedForRecheck, applyRecheck } from "../db/listings.js";
 import { pauseSearch, pausedSearches, resumeSearch } from "../db/searches.js";
+import { mergeSearches, watchlistSearches } from "../db/watchlist.js";
 import { interactiveLogin, launchContext } from "../scrape/browser.js";
 import { scrapeDetail } from "../scrape/marketplace.js";
 import { runPoll } from "../pipeline/poll.js";
@@ -26,7 +27,10 @@ export function registerScrapingCommands(program: Command): void {
     .action(async () => {
       const cfg = loadConfig();
       const db = openDb(cfg.dbPath);
-      const searches = loadSearches(cfg.searchesPath);
+      const searches = mergeSearches(
+        loadSearches(cfg.searchesPath),
+        watchlistSearches(db),
+      );
       log.info(`logging to ${logFilePath()}`);
       const ctx = await launchContext(cfg.profileDir, cfg.headless);
       try {
@@ -47,7 +51,10 @@ export function registerScrapingCommands(program: Command): void {
     .action(async (opts: { interval: string }) => {
       const cfg = loadConfig();
       const db = openDb(cfg.dbPath);
-      let searches = loadSearches(cfg.searchesPath);
+      let searches = mergeSearches(
+        loadSearches(cfg.searchesPath),
+        watchlistSearches(db),
+      );
       const baseMin = Math.max(15, Number(opts.interval) || PACE.watchIntervalMin);
       log.info(
         `watch started — poll every ~${baseMin} min (± jitter); logging to ${logFilePath()}`,
@@ -66,7 +73,12 @@ export function registerScrapingCommands(program: Command): void {
         // criteria) take effect on the next poll without restarting `watch`. A
         // syntax error mid-edit just keeps the last known-good config for this pass.
         try {
-          searches = loadSearches(cfg.searchesPath);
+          // Watchlist is re-read here too — `watchlist add` mid-run takes
+          // effect on the next pass, same as a searches.yaml edit.
+          searches = mergeSearches(
+            loadSearches(cfg.searchesPath),
+            watchlistSearches(db),
+          );
         } catch (err) {
           log.error(
             `searches.yaml reload failed, keeping previous config: ${(err as Error).message}`,

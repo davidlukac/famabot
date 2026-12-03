@@ -35,6 +35,19 @@ test("createEvalProvider: codex-cli model override", () => {
   assert.equal(p.model, "o3");
 });
 
+test("createEvalProvider: devin-cli defaults to swe-2-medium", () => {
+  const p = createEvalProvider({ FAMABOT_EVALUATOR: "devin-cli" });
+  assert.equal(p.model, "swe-2-medium");
+});
+
+test("createEvalProvider: devin-cli model override", () => {
+  const p = createEvalProvider({
+    FAMABOT_EVALUATOR: "devin-cli",
+    FAMABOT_DEVIN_CLI_MODEL: "swe-2-max",
+  });
+  assert.equal(p.model, "swe-2-max");
+});
+
 test("createEvalProvider: codex-api defaults to gpt-5-mini", () => {
   const p = createEvalProvider({ FAMABOT_EVALUATOR: "codex-api" });
   assert.equal(p.model, "gpt-5-mini");
